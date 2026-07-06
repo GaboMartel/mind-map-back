@@ -1,0 +1,381 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum WorkspaceType {
+  personal
+  institution
+}
+
+enum WorkspaceRole {
+  owner
+  admin
+  teacher
+  student
+}
+
+enum CourseRole {
+  teacher
+  student
+}
+
+enum MapPermission {
+  owner
+  editor
+  viewer
+}
+
+enum MapStatus {
+  active
+  archived
+}
+
+enum SessionStatus {
+  scheduled
+  active
+  ended
+  cancelled
+}
+
+enum InviteStatus {
+  active
+  revoked
+  consumed
+  expired
+}
+
+enum AiRequestType {
+  suggest_nodes
+  ask_question
+  summarize_map
+}
+
+enum AiRequestStatus {
+  pending
+  succeeded
+  failed
+}
+
+enum AiSuggestionDecision {
+  pending
+  accepted
+  rejected
+}
+
+enum SnapshotReason {
+  initial
+  manual
+  session_end
+  auto_checkpoint
+  migration
+  restore
+}
+
+enum AuditActorType {
+  user
+  system
+  ai
+}
+
+model Profile {
+  id        String   @id @db.Uuid
+  email     String
+  displayName String @map("display_name")
+  avatarUrl String?  @map("avatar_url")
+  locale    String   @default("es-PE")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  workspaceMemberships WorkspaceMembership[]
+  courseMemberships    CourseMembership[]
+  mapMemberships       MindMapMember[]
+  ownedMaps            MindMap[] @relation("MapOwner")
+  sessionParticipations SessionParticipant[]
+
+  @@map("profiles")
+}
+
+model Workspace {
+  id        String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  type      WorkspaceType
+  name      String
+  slug      String        @unique
+  createdBy String       @map("created_by") @db.Uuid
+  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  memberships WorkspaceMembership[]
+  courses     Course[]
+  maps        MindMap[]
+  aiRequests  AiRequest[]
+
+  @@map("workspaces")
+}
+
+model WorkspaceMembership {
+  workspaceId String        @map("workspace_id") @db.Uuid
+  userId      String        @map("user_id") @db.Uuid
+  role        WorkspaceRole
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      Profile   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([workspaceId, userId])
+  @@index([userId])
+  @@map("workspace_memberships")
+}
+
+model Course {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId String  @map("workspace_id") @db.Uuid
+  name        String
+  description String?
+  createdBy   String  @map("created_by") @db.Uuid
+  archivedAt  DateTime? @map("archived_at") @db.Timestamptz(6)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  memberships CourseMembership[]
+  maps        MindMap[]
+
+  @@index([workspaceId])
+  @@map("courses")
+}
+
+model CourseMembership {
+  courseId  String     @map("course_id") @db.Uuid
+  userId    String     @map("user_id") @db.Uuid
+  role      CourseRole
+  createdAt DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  course Course  @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  user   Profile @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([courseId, userId])
+  @@index([userId])
+  @@map("course_memberships")
+}
+
+model MindMap {
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId          String    @map("workspace_id") @db.Uuid
+  courseId             String?   @map("course_id") @db.Uuid
+  title                String
+  description          String?
+  ownerId              String    @map("owner_id") @db.Uuid
+  liveblocksRoomId     String    @unique @map("liveblocks_room_id")
+  canvasSchemaVersion  Int       @default(1) @map("canvas_schema_version")
+  status               MapStatus @default(active)
+  editingLocked        Boolean   @default(false) @map("editing_locked")
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  archivedAt           DateTime? @map("archived_at") @db.Timestamptz(6)
+
+  workspace     Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  course        Course?   @relation(fields: [courseId], references: [id], onDelete: SetNull)
+  owner         Profile   @relation("MapOwner", fields: [ownerId], references: [id])
+  members       MindMapMember[]
+  sessions      CollaborationSession[]
+  invites       MapInvite[]
+  snapshots     MapSnapshot[]
+  aiConversations AiConversation[]
+  aiRequests    AiRequest[]
+  aiSuggestions AiSuggestion[]
+
+  @@index([workspaceId])
+  @@index([courseId])
+  @@index([ownerId])
+  @@map("mind_maps")
+}
+
+model MindMapMember {
+  mapId      String        @map("map_id") @db.Uuid
+  userId     String        @map("user_id") @db.Uuid
+  permission MapPermission
+  grantedBy  String        @map("granted_by") @db.Uuid
+  createdAt  DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  map  MindMap @relation(fields: [mapId], references: [id], onDelete: Cascade)
+  user Profile @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([mapId, userId])
+  @@index([userId])
+  @@map("mind_map_members")
+}
+
+model CollaborationSession {
+  id              String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  mapId           String        @map("map_id") @db.Uuid
+  title           String?
+  status          SessionStatus @default(scheduled)
+  joinCodeHash    String?       @map("join_code_hash")
+  startsAt        DateTime?     @map("starts_at") @db.Timestamptz(6)
+  endsAt          DateTime?     @map("ends_at") @db.Timestamptz(6)
+  maxParticipants Int           @default(15) @map("max_participants")
+  createdBy       String        @map("created_by") @db.Uuid
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  map     MindMap @relation(fields: [mapId], references: [id], onDelete: Cascade)
+  invites MapInvite[]
+  participants SessionParticipant[]
+
+  @@index([mapId])
+  @@index([status])
+  @@map("collaboration_sessions")
+}
+
+model SessionParticipant {
+  sessionId    String   @map("session_id") @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  joinedAt     DateTime @default(now()) @map("joined_at") @db.Timestamptz(6)
+  lastActiveAt DateTime @default(now()) @map("last_active_at") @db.Timestamptz(6)
+
+  session CollaborationSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  user    Profile              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([sessionId, userId])
+  @@index([userId])
+  @@map("session_participants")
+}
+
+model MapInvite {
+  id        String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  mapId     String       @map("map_id") @db.Uuid
+  sessionId String?      @map("session_id") @db.Uuid
+  tokenHash String       @unique @map("token_hash")
+  permission MapPermission @default(editor)
+  status    InviteStatus @default(active)
+  expiresAt DateTime?    @map("expires_at") @db.Timestamptz(6)
+  maxUses   Int?         @map("max_uses")
+  useCount  Int          @default(0) @map("use_count")
+  createdBy String       @map("created_by") @db.Uuid
+  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  revokedAt DateTime?    @map("revoked_at") @db.Timestamptz(6)
+
+  map     MindMap @relation(fields: [mapId], references: [id], onDelete: Cascade)
+  session CollaborationSession? @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([mapId])
+  @@index([sessionId])
+  @@map("map_invites")
+}
+
+model MapSnapshot {
+  id            String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  mapId         String         @map("map_id") @db.Uuid
+  schemaVersion Int            @map("schema_version")
+  reason        SnapshotReason
+  canvasState   Json           @map("canvas_state")
+  createdBy     String?        @map("created_by") @db.Uuid
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  map MindMap @relation(fields: [mapId], references: [id], onDelete: Cascade)
+
+  @@index([mapId, createdAt])
+  @@map("map_snapshots")
+}
+
+model AiConversation {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  mapId     String   @map("map_id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  title     String?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  map      MindMap @relation(fields: [mapId], references: [id], onDelete: Cascade)
+  messages AiMessage[]
+
+  @@index([mapId, userId])
+  @@map("ai_conversations")
+}
+
+model AiMessage {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  conversationId String   @map("conversation_id") @db.Uuid
+  role           String
+  content        String
+  selectedNodeId String?  @map("selected_node_id")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  conversation AiConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+  @@map("ai_messages")
+}
+
+model AiRequest {
+  id            String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  workspaceId   String          @map("workspace_id") @db.Uuid
+  mapId         String?         @map("map_id") @db.Uuid
+  userId        String          @map("user_id") @db.Uuid
+  requestType   AiRequestType   @map("request_type")
+  status        AiRequestStatus @default(pending)
+  provider      String          @default("openai")
+  model         String
+  inputTokens   Int?            @map("input_tokens")
+  outputTokens  Int?            @map("output_tokens")
+  latencyMs     Int?            @map("latency_ms")
+  estimatedCost Decimal?        @map("estimated_cost") @db.Decimal(12, 6)
+  errorCode     String?         @map("error_code")
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  completedAt   DateTime?       @map("completed_at") @db.Timestamptz(6)
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  map       MindMap?  @relation(fields: [mapId], references: [id], onDelete: Cascade)
+  suggestions AiSuggestion[]
+
+  @@index([workspaceId, createdAt])
+  @@index([mapId])
+  @@index([userId, createdAt])
+  @@map("ai_requests")
+}
+
+model AiSuggestion {
+  id           String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  mapId        String               @map("map_id") @db.Uuid
+  userId       String               @map("user_id") @db.Uuid
+  aiRequestId  String?              @map("ai_request_id") @db.Uuid
+  parentNodeId String               @map("parent_node_id")
+  label        String
+  description  String?
+  reason       String?
+  decision     AiSuggestionDecision @default(pending)
+  createdAt    DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  decidedAt    DateTime?            @map("decided_at") @db.Timestamptz(6)
+
+  map MindMap @relation(fields: [mapId], references: [id], onDelete: Cascade)
+  request AiRequest? @relation(fields: [aiRequestId], references: [id], onDelete: SetNull)
+
+  @@index([mapId, userId])
+  @@index([aiRequestId])
+  @@map("ai_suggestions")
+}
+
+model AuditEvent {
+  id          String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  event       String
+  actorId     String?        @map("actor_id") @db.Uuid
+  actorType   AuditActorType @default(user) @map("actor_type")
+  workspaceId String?        @map("workspace_id") @db.Uuid
+  mapId       String?        @map("map_id") @db.Uuid
+  entityType  String?        @map("entity_type")
+  entityId    String?        @map("entity_id") @db.Uuid
+  metadata    Json           @default("{}")
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([workspaceId, createdAt])
+  @@index([mapId, createdAt])
+  @@index([actorId, createdAt])
+  @@map("audit_events")
+}
